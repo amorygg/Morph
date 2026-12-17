@@ -1,0 +1,17 @@
+# Optional heavier tools — install only if you need these specific features:
+# Speech to text (CPU-friendly, much faster than openai-whisper):
+faster-whisper>=1.0.3
+# Background removal (ONNX runtime, no PyTorch needed):
+rembg[cpu]>=2.0.59
+# OCR PDF (also requires Tesseract + Ghostscript binaries):
+ocrmypdf>=16.4.0
+# Cryptographic PDF signing (optional PAdES certificates):
+pyHanko>=0.25.0
+# Live URL to PDF (also run: playwright install chromium):
+playwright>=1.46.0
+# Local HTML/CSS to PDF (lightweight alternative to Playwright):
+# weasyprint>=62.0
+# 7z archive extraction:
+py7zr>=0.22.0
+# Fallback table extraction:
+pdfplumber>=0.11.4
