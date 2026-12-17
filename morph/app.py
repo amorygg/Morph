@@ -4,8 +4,11 @@ from __future__ import annotations
 import asyncio
 import json
 import mimetypes
+import os
 import re
 import shutil
+import threading
+import time
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -87,6 +90,11 @@ def _resolve_session_files(session_id: str, file_ids: Optional[List[str]] = None
 @app.get("/", response_class=HTMLResponse)
 async def index(request: Request):
     return templates.TemplateResponse(request, "index.html")
+
+
+@app.get("/api/health")
+async def api_health():
+    return {"status": "ok", "app": "Morph"}
 
 
 @app.get("/api/bootstrap")
@@ -407,3 +415,21 @@ async def api_cleanup_temp():
     SESSIONS.clear()
     removed = cleanup_temp_files(max_age_seconds=0)
     return {"removed": removed}
+
+
+@app.post("/api/shutdown")
+async def api_shutdown():
+    """Cleanly stop the local Morph server (used when launched silently via Windows shortcut)."""
+    from morph.config import APP_DATA_DIR
+
+    SESSIONS.clear()
+    watch_service.stop()
+    cleanup_temp_files(max_age_seconds=0)
+    (APP_DATA_DIR / "active_instance.json").unlink(missing_ok=True)
+
+    def _exit_soon() -> None:
+        time.sleep(0.25)
+        os._exit(0)
+
+    threading.Thread(target=_exit_soon, daemon=True).start()
+    return {"shutting_down": True}

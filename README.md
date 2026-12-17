@@ -43,8 +43,17 @@ python run.py
 ```
 
 Optional flags:
+- `python run.py --app` — open Morph in a standalone desktop app window (titled **Morph**, no browser address bar)
 - `python run.py --no-open` — start without opening a browser tab
 - `python run.py --port 45123` — specify a custom port instead of a random one
+
+### Windows Desktop & Start Menu Shortcut
+
+Create native Desktop and Start Menu shortcuts with the Morph icon (launches silently with no console window):
+
+```powershell
+.\create-shortcut.ps1
+```
 
 ## Optional System Tools (Windows)
 

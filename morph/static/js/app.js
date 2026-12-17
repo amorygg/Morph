@@ -131,6 +131,15 @@
     renderWorkspace();
   });
 
+  $("#btn-quit-app")?.addEventListener("click", async () => {
+    try {
+      await fetch("/api/shutdown", { method: "POST" });
+    } catch (_e) {}
+    window.close();
+    document.body.innerHTML =
+      '<div style="display:flex;align-items:center;justify-content:center;min-height:100vh;font-family:IBM Plex Sans,sans-serif;color:#1C2738;text-align:center;padding:24px;"><div><h2 style="margin:0 0 8px;">Morph has stopped</h2><p style="margin:0;color:#55657A;">Temporary files were cleaned up. You can close this window.</p></div></div>';
+  });
+
   function openNoFileTool(toolId) {
     switchView("workspace");
     clearPendingTool();

@@ -6,6 +6,7 @@
   <meta name="description" content="Local-first toolkit for PDFs, images, Office docs, and media. Everything runs on your device so your files stay private." />
   <title>Morph</title>
   <link rel="icon" type="image/svg+xml" href="/static/img/morph-logo.svg" />
+  <link rel="shortcut icon" href="/static/img/morph.ico" />
   <link rel="stylesheet" href="/static/css/style.css" />
 </head>
 <body>
@@ -91,9 +92,14 @@
           <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
           <span>Offline · Files stay on PC</span>
         </div>
-        <button class="btn-text" id="btn-cleanup" title="Delete all temporary uploads and job outputs">
-          Clear temp files
-        </button>
+        <div class="sidebar-footer-links">
+          <button class="btn-text" id="btn-cleanup" title="Delete all temporary uploads and job outputs">
+            Clear temp files
+          </button>
+          <button class="btn-text btn-text-danger" id="btn-quit-app" title="Stop Morph local server and close">
+            Quit Morph
+          </button>
+        </div>
       </div>
     </aside>
 

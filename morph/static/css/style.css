@@ -285,6 +285,17 @@ code, kbd {
   gap: 6px;
 }
 
+.sidebar-footer-links {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.btn-text-danger {
+  color: var(--error);
+}
+
 .privacy-note {
   display: flex;
   align-items: center;
