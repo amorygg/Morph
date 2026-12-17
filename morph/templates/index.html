@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Local-first toolkit for PDFs, images, Office docs, and media. Everything runs on your device so your files stay private." />
+  <title>Morph</title>
+  <link rel="icon" type="image/svg+xml" href="/static/img/morph-logo.svg" />
+  <link rel="stylesheet" href="/static/css/style.css" />
+</head>
+<body>
+  <!-- Full-window subtle drag overlay when dragging files anywhere -->
+  <div id="global-drop-overlay" class="global-drop-overlay" hidden>
+    <div class="global-drop-box">
+      <svg class="drop-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+        <polyline points="17 8 12 3 7 8"/>
+        <line x1="12" y1="3" x2="12" y2="15"/>
+      </svg>
+      <div class="global-drop-title">Drop files to inspect locally</div>
+      <div class="muted">Processed strictly on your computer</div>
+    </div>
+  </div>
+
+  <div class="app-shell">
+    <!-- Mobile Top Bar (visible on <= 900px) -->
+    <header class="mobile-topbar">
+      <button type="button" class="brand brand-btn" id="mobile-brand-home" title="Back to home">
+        <img class="brand-logo" src="/static/img/morph-logo.svg" alt="Morph logo" />
+        <span class="brand-name">Morph</span>
+      </button>
+      <button type="button" class="mobile-menu-btn" id="btn-mobile-menu" aria-label="Toggle navigation" aria-expanded="false">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        <span>Menu</span>
+      </button>
+    </header>
+    <div id="mobile-backdrop" class="mobile-backdrop" hidden></div>
+
+    <!-- Left Sidebar (#F0F6FD) -->
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-header">
+        <button type="button" class="brand brand-btn" id="brand-home" title="Back to home">
+          <img class="brand-logo" src="/static/img/morph-logo.svg" alt="Morph logo" />
+          <span class="brand-name">Morph</span>
+        </button>
+      </div>
+
+      <nav class="sidebar-nav" aria-label="Main navigation">
+        <button class="nav-item is-active" data-view="workspace">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <span>Workspace</span>
+          <span class="nav-count tabular" id="nav-file-count" hidden>0</span>
+        </button>
+
+        <button class="nav-item" data-view="recipes">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/></svg>
+          <span>Recipes</span>
+        </button>
+
+        <button class="nav-item" data-view="watch">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+          <span>Watch folder</span>
+          <span class="status-dot" id="watch-dot" hidden></span>
+        </button>
+
+        <button class="nav-item" data-view="catalog">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
+          <span>All tools</span>
+        </button>
+
+        <button class="nav-item" data-view="health">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+          <span>System tools</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-section">
+        <div class="sidebar-label">Quick tools</div>
+        <button class="sidebar-link" id="quick-qr">
+          <span id="quick-qr-icon"></span>
+          <span>QR code maker</span>
+        </button>
+        <button class="sidebar-link" id="quick-html">
+          <span id="quick-html-icon"></span>
+          <span>HTML / URL to PDF</span>
+        </button>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="privacy-note">
+          <svg class="icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+          <span>Offline · Files stay on PC</span>
+        </div>
+        <button class="btn-text" id="btn-cleanup" title="Delete all temporary uploads and job outputs">
+          Clear temp files
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Surface (#FFFFFF) -->
+    <main class="main">
+      <!-- VIEW 1: FILE-FIRST WORKSPACE & LANDING PAGE -->
+      <section class="view is-active" id="view-workspace">
+        <input type="file" id="file-input" multiple hidden />
+
+        <!-- EMPTY / LANDING STATE: Modern Drop Zone + iLovePDF-style Tool Grid -->
+        <div id="state-empty" class="landing-wrap">
+          <div class="landing-intro">
+            <h1 class="landing-heading">Morph</h1>
+            <p class="landing-desc">Local-first toolkit for PDFs, images, Office docs, and media. Everything runs on your device so your files stay private.</p>
+          </div>
+
+          <!-- Pending tool indicator if user clicked a tool tile before choosing a file -->
+          <div id="pending-tool-banner" class="pending-banner" hidden>
+            <div class="pending-banner-left">
+              <span id="pending-tool-icon"></span>
+              <div>
+                <div class="pending-banner-title" id="pending-tool-title"></div>
+                <div class="pending-banner-sub" id="pending-tool-sub"></div>
+              </div>
+            </div>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-clear-pending">Cancel selection</button>
+          </div>
+
+          <!-- Upgraded Modern Drop Zone -->
+          <div id="drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="Drop files or click to browse">
+            <div class="drop-zone-inner">
+              <div class="drop-badge" aria-hidden="true">
+                <svg class="drop-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                  <polyline points="17 8 12 3 7 8"/>
+                  <line x1="12" y1="3" x2="12" y2="15"/>
+                </svg>
+              </div>
+              <div class="drop-copy">
+                <div class="drop-title" id="drop-title">Drop files here to begin</div>
+                <div class="drop-sub" id="drop-sub">
+                  Or browse from your computer, or press <kbd>Ctrl+V</kbd> to paste a screenshot.
+                </div>
+              </div>
+              <div class="drop-actions">
+                <button type="button" class="btn btn-primary btn-lg" id="btn-browse">
+                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+                  <span>Choose files</span>
+                </button>
+              </div>
+            </div>
+            <div class="drop-zone-footer">
+              <div class="format-chips" aria-label="Supported formats">
+                <span class="format-chip">PDF</span>
+                <span class="format-chip">JPG / PNG / WebP / HEIC</span>
+                <span class="format-chip">Word / PPT / Excel</span>
+                <span class="format-chip">MP4 / MP3</span>
+                <span class="format-chip">ZIP</span>
+              </div>
+              <span class="drop-privacy">100% local · Nothing uploaded externally</span>
+            </div>
+          </div>
+
+          <!-- iLovePDF-style Tools Grid on Landing Page -->
+          <div class="landing-tools-section">
+            <div class="landing-tools-header">
+              <div class="category-tabs" id="landing-category-tabs" role="tablist" aria-label="Tool categories"></div>
+              <div class="landing-tools-controls">
+                <label class="toggle-inline">
+                  <input type="checkbox" id="landing-ready-only" />
+                  <span>Ready only</span>
+                </label>
+                <div class="search-wrap">
+                  <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                  <input type="search" id="landing-tool-search" class="input input-search" placeholder="Search tools..." />
+                </div>
+              </div>
+            </div>
+
+            <div id="landing-tools-grid" class="tools-grid"></div>
+          </div>
+        </div>
+
+        <!-- LOADED / INSPECTOR + ACTIONS STATE -->
+        <div id="state-loaded" class="loaded-wrap" hidden>
+          <!-- Instant File Inspector Header -->
+          <div class="inspector-bar">
+            <div class="inspector-head">
+              <div class="inspector-head-left">
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-back-home">← All tools</button>
+                <div class="section-title" id="files-heading">Files</div>
+              </div>
+              <div class="inspector-controls">
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-add-more">+ Add files</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-clear-files">Clear</button>
+              </div>
+            </div>
+            <div id="file-list" class="file-list"></div>
+          </div>
+
+          <!-- Working / Done / Error State Banners -->
+          <div id="state-working" class="status-panel" hidden>
+            <div class="status-row">
+              <div>
+                <div class="status-title" id="working-title">Working...</div>
+                <div class="status-sub" id="working-msg">Preparing job...</div>
+              </div>
+              <div class="status-actions">
+                <span class="tabular pct-label" id="working-pct">0%</span>
+                <button type="button" class="btn btn-secondary" id="btn-cancel-job">Cancel</button>
+              </div>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill" id="progress-fill" style="width: 0%"></div>
+            </div>
+          </div>
+
+          <div id="state-done" class="status-panel status-done" hidden>
+            <div class="status-row">
+              <div>
+                <div class="status-title" id="done-title">Done</div>
+                <div class="status-sub" id="done-summary"></div>
+              </div>
+              <div class="status-actions">
+                <a class="btn btn-primary" id="btn-save-file" href="#" download>Save file</a>
+                <button type="button" class="btn btn-secondary" id="btn-continue-output" hidden>Continue with output</button>
+                <button type="button" class="btn btn-ghost" id="btn-done-dismiss">Dismiss</button>
+              </div>
+            </div>
+            <div class="size-compare" id="done-sizes">
+              <div class="size-col">
+                <span class="size-label">Before</span>
+                <span class="size-val tabular" id="size-before">—</span>
+              </div>
+              <div class="size-arrow" aria-hidden="true">→</div>
+              <div class="size-col">
+                <span class="size-label">After</span>
+                <span class="size-val tabular" id="size-after">—</span>
+              </div>
+              <div class="size-col">
+                <span class="size-label">Change</span>
+                <span class="size-val tabular" id="size-delta">—</span>
+              </div>
+              <div class="size-col">
+                <span class="size-label">Output</span>
+                <span class="size-val" id="done-filename">—</span>
+              </div>
+            </div>
+            <div id="done-preview" class="done-preview" hidden></div>
+          </div>
+
+          <div id="state-error" class="status-panel status-error" hidden>
+            <div class="error-title" id="error-title">Could not complete action</div>
+            <div class="error-fix" id="error-fix"></div>
+            <div id="error-password-box" class="inline-retry" hidden>
+              <input type="password" id="retry-password-input" class="input" placeholder="Enter PDF password" />
+              <button type="button" class="btn btn-primary" id="btn-retry-password">Unlock and retry</button>
+            </div>
+            <div class="error-dismiss-row">
+              <button type="button" class="btn-text" id="btn-error-dismiss">Dismiss</button>
+            </div>
+          </div>
+
+          <!-- Two-Column Action Picker + Tool Options -->
+          <div class="workspace-columns" id="workspace-columns">
+            <div class="actions-col">
+              <div class="col-header">
+                <span class="section-title">Available actions</span>
+                <input type="search" id="action-search" class="input input-sm" placeholder="Filter..." />
+              </div>
+              <div id="matching-recipes" class="action-group" hidden></div>
+              <div id="matching-tools" class="actions-list"></div>
+            </div>
+
+            <div class="config-col">
+              <div id="tool-panel-empty" class="panel-placeholder">
+                Select an action on the left to configure and run it.
+              </div>
+              <div id="tool-panel" class="tool-panel" hidden>
+                <div class="tool-panel-head">
+                  <div class="tool-panel-head-row">
+                    <span id="selected-tool-icon"></span>
+                    <div>
+                      <h2 class="tool-panel-title" id="selected-tool-name"></h2>
+                      <p class="tool-panel-desc" id="selected-tool-desc"></p>
+                    </div>
+                  </div>
+                </div>
+
+                <div id="selected-tool-missing" class="missing-banner" hidden></div>
+
+                <!-- Special visual surfaces -->
+                <div id="surface-organize" class="visual-surface" hidden></div>
+                <div id="surface-edit" class="visual-surface" hidden></div>
+                <div id="surface-sign" class="visual-surface" hidden></div>
+                <div id="surface-forms" class="visual-surface" hidden></div>
+
+                <!-- Standard options form -->
+                <form id="tool-options-form" class="options-form"></form>
+
+                <div class="tool-panel-footer">
+                  <button type="button" class="btn btn-primary btn-lg" id="btn-run-tool">Run</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- In-Session Recent Outputs Strip -->
+          <div id="recent-outputs-box" class="recent-outputs" hidden>
+            <div class="inspector-head">
+              <div class="section-title">Recent outputs (this session)</div>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-clear-recent">Clear list</button>
+            </div>
+            <div id="recent-outputs-list" class="file-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 2: RECIPES -->
+      <section class="view" id="view-recipes" hidden>
+        <div class="page-head">
+          <h1>Saved recipes</h1>
+          <p class="muted">Chain multiple tools into a single one-click workflow.</p>
+        </div>
+
+        <div class="split-section">
+          <div>
+            <div class="section-title">Your recipes</div>
+            <div id="recipes-list" class="row-list"></div>
+          </div>
+
+          <div class="side-form-box">
+            <div class="section-title">Create custom recipe</div>
+            <form id="recipe-create-form" class="options-form">
+              <div class="field">
+                <label for="recipe-name">Recipe name</label>
+                <input id="recipe-name" class="input" type="text" placeholder="e.g. Clean Invoice PDF" required />
+              </div>
+              <div class="field">
+                <label for="recipe-desc">Description</label>
+                <input id="recipe-desc" class="input" type="text" placeholder="Short note on what it does" />
+              </div>
+              <div class="field">
+                <label for="recipe-exts">Accepted extensions (comma-separated)</label>
+                <input id="recipe-exts" class="input" type="text" value=".pdf" />
+              </div>
+              <div class="field">
+                <label>Steps (in order)</label>
+                <div id="recipe-steps-builder" class="steps-builder"></div>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-add-recipe-step">Add step</button>
+              </div>
+              <button type="submit" class="btn btn-primary">Save recipe</button>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: WATCH FOLDER -->
+      <section class="view" id="view-watch" hidden>
+        <div class="page-head">
+          <h1>Watch folder</h1>
+          <p class="muted">Automatically process new files saved into a local folder. Outputs are written into a <code>morph_output/</code> subfolder.</p>
+        </div>
+
+        <form id="watch-form" class="options-form narrow-form">
+          <div class="field">
+            <label for="watch-folder-path">Folder path on this computer</label>
+            <input id="watch-folder-path" class="input" type="text" placeholder="e.g. C:\Users\You\Documents\AutoConvert" />
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label for="watch-mode">Run type</label>
+              <select id="watch-mode" class="input">
+                <option value="tool">Single tool</option>
+                <option value="recipe">Saved recipe</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="watch-target">Action</label>
+              <select id="watch-target" class="input"></select>
+            </div>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary" id="btn-watch-start">Start watching</button>
+            <button type="button" class="btn btn-secondary" id="btn-watch-stop">Stop</button>
+            <span class="muted" id="watch-status-text">Idle</span>
+          </div>
+        </form>
+
+        <div class="section-spacer">
+          <div class="section-title">Activity log</div>
+          <div id="watch-log" class="log-box">No watch folder activity yet.</div>
+        </div>
+      </section>
+
+      <!-- VIEW 4: ALL TOOLS CATALOG -->
+      <section class="view" id="view-catalog" hidden>
+        <div class="page-head">
+          <div class="page-head-row">
+            <div>
+              <h1>All tools</h1>
+              <p class="muted">Click any tool to start using it right away.</p>
+            </div>
+            <div class="search-wrap">
+              <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input type="search" id="catalog-search" class="input input-search" placeholder="Search tools..." />
+            </div>
+          </div>
+        </div>
+        <div id="catalog-list" class="catalog-groups"></div>
+      </section>
+
+      <!-- VIEW 5: SYSTEM TOOLS / CAPABILITIES -->
+      <section class="view" id="view-health" hidden>
+        <div class="page-head">
+          <h1>System tools</h1>
+          <p class="muted">Morph detects installed Python libraries and local CLI tools automatically. Tools with missing optional binaries show their install command below.</p>
+        </div>
+
+        <div class="split-section">
+          <div>
+            <div class="section-title">External CLI binaries (optional)</div>
+            <div id="health-binaries" class="row-list"></div>
+          </div>
+          <div>
+            <div class="section-title">Python libraries</div>
+            <div id="health-python" class="row-list"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/static/js/icons.js"></script>
+  <script src="/static/js/app.js"></script>
+</body>
+</html>

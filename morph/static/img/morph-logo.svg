@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="none">
+  <!-- Morph logo: angular document form seamlessly morphing through an M-bridge into a rounded fluid form -->
+  <rect x="2" y="2" width="36" height="36" rx="9" fill="#F0F6FD" stroke="#DCE6F2" stroke-width="1.5"/>
+  <!-- Left angular bar (source document/file) -->
+  <path d="M9 28.5V12.5C9 11.4 9.9 10.5 11 10.5H13.6C14.7 10.5 15.6 11.1 16.1 12.1L20 19.6L23.2 13.5C24.2 11.6 26.1 10.5 28.2 10.5C30.4 10.5 31.8 12.3 31.4 14.5L29.1 26.6C28.8 28.3 27.3 29.5 25.6 29.5C23.8 29.5 22.4 28 22.6 26.2L23.4 20.6L21.3 24.4C20.7 25.4 19.3 25.4 18.7 24.4L14.5 16.9V28.5C14.5 29.1 14 29.5 13.5 29.5H10C9.4 29.5 9 29.1 9 28.5Z" fill="#1C2738"/>
+  <!-- Morphing accent node: smooth circular output shape overlapping right wing -->
+  <circle cx="27.2" cy="25.2" r="4.6" fill="#2B6CB0"/>
+  <circle cx="27.2" cy="25.2" r="2.1" fill="#A9CCF2"/>
+</svg>
