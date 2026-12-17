@@ -419,13 +419,20 @@ def test_regression_all_17_reported_bugs(tmp_path: Path):
         d_br = _wait_job(client, r_br.json()["id"])
         assert d_br["status"] == "done" and d_br["output_filename"] == "item-00.png", d_br
 
-        # --- Bug 6: Organize PDF with single page number "3" ---
+        # --- Bug 6: Organize PDF with single page number "3" and JSON list [3, 1] ---
         r_org = client.post("/api/run", json={"tool_id": "pdf_organize", "session_id": sid3, "file_ids": [fid3], "options": {"page_plan": "3"}})
         d_org = _wait_job(client, r_org.json()["id"])
         assert d_org["status"] == "done", d_org
         org_doc = fitz.open(stream=client.get(d_org["download_url"]).content, filetype="pdf")
         assert org_doc.page_count == 1 and "Morph Page 3" in org_doc[0].get_text("text")
         org_doc.close()
+
+        r_org2 = client.post("/api/run", json={"tool_id": "pdf_organize", "session_id": sid3, "file_ids": [fid3], "options": {"page_plan": "[3, 1]"}})
+        d_org2 = _wait_job(client, r_org2.json()["id"])
+        assert d_org2["status"] == "done", d_org2
+        org_doc2 = fitz.open(stream=client.get(d_org2["download_url"]).content, filetype="pdf")
+        assert org_doc2.page_count == 2 and "Morph Page 3" in org_doc2[0].get_text("text") and "Morph Page 1" in org_doc2[1].get_text("text")
+        org_doc2.close()
 
         # --- Bug 7: Crop PDF on rotated pages (90, 180, 270) ---
         rot_pdf = tmp_path / "rotated.pdf"
@@ -517,9 +524,13 @@ def test_regression_all_17_reported_bugs(tmp_path: Path):
         csv_text = client.get(d_jc["download_url"]).text
         assert '{"name": "A"}' in csv_text or '"{""name"": ""A""}"' in csv_text
 
-        # --- Bugs 13, 14, 15: Semicolon CSV, multiline quoted field, and formula injection ---
+        # --- Bugs 13, 14, 15: Semicolon CSV, multiline quoted field, clean text-forced formula safety, and numeric cells ---
         tricky_csv = tmp_path / "indo.csv"
-        tricky_csv.write_text('nama;catatan;rumus\nBudi;"baris1\nbaris2";=1+1\n', encoding="utf-8")
+        tricky_csv.write_text(
+            'nama;catatan;rumus;telepon;dash;qty;delta;nik\n'
+            'Budi;"baris1\nbaris2";=1+1;+62 812-3456-7890;-;42;-5;081234567890\n',
+            encoding="utf-8",
+        )
         with tricky_csv.open("rb") as fcsv:
             up_csv = client.post("/api/upload", files=[("files", ("indo.csv", fcsv, "text/csv"))])
         csid, cfid = up_csv.json()["session_id"], up_csv.json()["files"][0]["id"]
@@ -527,11 +538,19 @@ def test_regression_all_17_reported_bugs(tmp_path: Path):
         r_cx = client.post("/api/run", json={"tool_id": "data_convert", "session_id": csid, "file_ids": [cfid], "options": {"target_format": "xlsx"}})
         d_cx = _wait_job(client, r_cx.json()["id"])
         assert d_cx["status"] == "done", d_cx
-        wb = openpyxl.load_workbook(io.BytesIO(client.get(d_cx["download_url"]).content))
+        wb = openpyxl.load_workbook(io.BytesIO(client.get(d_cx["download_url"]).content), data_only=False)
         ws = wb.active
         assert ws["A1"].value == "nama" and ws["B1"].value == "catatan" and ws["C1"].value == "rumus"
         assert ws["B2"].value == "baris1\nbaris2"
-        assert ws["C2"].data_type == "s" and ws["C2"].value == "'=1+1"
+        # Formula text stays exact "=1+1" (no visible leading quote) with data_type == "s"
+        assert ws["C2"].data_type == "s" and ws["C2"].value == "=1+1"
+        assert ws["D2"].data_type == "s" and ws["D2"].value == "+62 812-3456-7890"
+        assert ws["E2"].data_type == "s" and ws["E2"].value == "-"
+        # True numbers become numeric cells ('n') so Excel formulas like SUM() work
+        assert ws["F2"].data_type == "n" and ws["F2"].value == 42
+        assert ws["G2"].data_type == "n" and ws["G2"].value == -5
+        # Leading-zero phone/ID stays text ('s') so leading zero isn't stripped
+        assert ws["H2"].data_type == "s" and ws["H2"].value == "081234567890"
 
         # --- Bug 17: Password-protected PDF in ID Safe Watermark & Stitch ---
         enc_pdf = tmp_path / "enc.pdf"

@@ -15,7 +15,8 @@ from morph.capabilities import has_python_module
 from morph.config import sanitize_filename
 from morph.tools.base import JobContext, ToolError, ToolOption, ToolResult, ToolSpec, opt_int, pack_zip
 
-_NUMERIC_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$")
+_INT_RE = re.compile(r"^-?(?:0|[1-9]\d{0,14})$")
+_FLOAT_RE = re.compile(r"^-?(?:0|[1-9]\d{0,14})\.\d+$")
 
 
 def handle_zip_pack(files: List[Path], opts: Dict[str, Any], ctx: JobContext) -> ToolResult:
@@ -175,13 +176,25 @@ def _stringify_cell(val: Any) -> Any:
     return val
 
 
-def _safe_excel_value(val: Any) -> Any:
-    """Neutralize Excel formula injection on string cells starting with =, +, -, @, tab, or CR."""
+def _write_excel_cell(ws, row_idx: int, col_idx: int, val: Any) -> None:
+    """Write a cell cleanly: numeric strings become real numbers; all other strings are forced to text ('s') with no quote prefix."""
     v = _stringify_cell(val)
-    if isinstance(v, str) and v:
-        if v[0] in ("=", "@", "\t", "\r") or (v[0] in ("+", "-") and not _NUMERIC_RE.match(v.strip())):
-            return "'" + v
-    return v
+    if isinstance(v, (int, float, bool)):
+        ws.cell(row=row_idx, column=col_idx, value=v)
+        return
+    if isinstance(v, str):
+        s = v.strip()
+        # Convert plain numbers (<= 15 digits, no leading zeros like phone/ID numbers) to true Excel numbers
+        if s == v and _INT_RE.match(s):
+            ws.cell(row=row_idx, column=col_idx, value=int(s))
+            return
+        if s == v and _FLOAT_RE.match(s):
+            ws.cell(row=row_idx, column=col_idx, value=float(s))
+            return
+        cell = ws.cell(row=row_idx, column=col_idx, value=v)
+        cell.data_type = "s"
+        return
+    ws.cell(row=row_idx, column=col_idx, value=v)
 
 
 def _detect_csv_delimiter(sample: str) -> str:
@@ -240,8 +253,9 @@ def handle_data_convert(files: List[Path], opts: Dict[str, Any], ctx: JobContext
         wb = openpyxl.Workbook()
         ws = wb.active
         ws.title = "Data"
-        for r in rows:
-            ws.append([_safe_excel_value(c) for c in r])
+        for r_idx, r in enumerate(rows, 1):
+            for c_idx, c_val in enumerate(r, 1):
+                _write_excel_cell(ws, r_idx, c_idx, c_val)
         wb.save(str(out))
         summary = f"Converted to Excel workbook ({len(rows)} rows)."
     elif target == "csv":

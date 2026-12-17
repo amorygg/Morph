@@ -236,8 +236,15 @@ def handle_pdf_organize(files: List[Path], opts: Dict[str, Any], ctx: JobContext
         out = ctx.work_dir / f"{src_path.stem}_organized.pdf"
         dst = pikepdf.Pdf.new()
         for idx, item in enumerate(plan):
-            pg_num = int(item.get("page", 1))
-            rot = int(item.get("rotate", 0)) % 360
+            if isinstance(item, dict):
+                pg_num = opt_int(item, "page", 1)
+                rot = opt_int(item, "rotate", 0) % 360
+            else:
+                try:
+                    pg_num = int(item)
+                    rot = 0
+                except (TypeError, ValueError):
+                    raise ToolError(f"Invalid page entry '{item}'.", f"Use page numbers between 1 and {total}.")
             if pg_num < 1 or pg_num > total:
                 raise ToolError(f"Invalid page number {pg_num}.", f"Pages must be between 1 and {total}.")
             dst.pages.append(src.pages[pg_num - 1])
