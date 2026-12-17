@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 from morph.capabilities import find_binary, has_python_module
-from morph.tools.base import JobContext, ToolError, ToolOption, ToolResult, ToolSpec
+from morph.tools.base import JobContext, ToolError, ToolOption, ToolResult, ToolSpec, opt_float, opt_int
 
 
 def _open_fitz(path: Path, password: str = ""):
@@ -35,9 +35,9 @@ def handle_pdf_page_numbers(files: List[Path], opts: Dict[str, Any], ctx: JobCon
     password = opts.get("password", "")
     position = str(opts.get("position", "bottom-right"))
     fmt = str(opts.get("format", "{n} / {total}")) or "{n}"
-    start_num = int(opts.get("start_num", 1) or 1)
-    font_size = float(opts.get("font_size", 10) or 10)
-    margin = float(opts.get("margin", 24) or 24)
+    start_num = opt_int(opts, "start_num", 1)
+    font_size = opt_float(opts, "font_size", 10.0)
+    margin = max(0.0, opt_float(opts, "margin", 24.0))
     color = _hex_to_rgb01(str(opts.get("color", "#55657A")))
 
     doc = _open_fitz(src, password)
@@ -72,9 +72,9 @@ def handle_pdf_watermark(files: List[Path], opts: Dict[str, Any], ctx: JobContex
     src = files[0]
     password = opts.get("password", "")
     text = str(opts.get("text", "CONFIDENTIAL")).strip()
-    font_size = float(opts.get("font_size", 44) or 44)
-    opacity = max(0.05, min(1.0, float(opts.get("opacity", 0.25) or 0.25)))
-    angle = float(opts.get("angle", 45) or 45)
+    font_size = opt_float(opts, "font_size", 44.0)
+    opacity = max(0.05, min(1.0, opt_float(opts, "opacity", 0.25)))
+    angle = opt_float(opts, "angle", 45.0)
     color = _hex_to_rgb01(str(opts.get("color", "#55657A")))
     image_b64 = str(opts.get("watermark_image_b64", "")).strip()
 
@@ -126,10 +126,10 @@ def handle_pdf_crop(files: List[Path], opts: Dict[str, Any], ctx: JobContext) ->
 
     src = files[0]
     password = opts.get("password", "")
-    top = float(opts.get("top", 0) or 0)
-    right = float(opts.get("right", 0) or 0)
-    bottom = float(opts.get("bottom", 0) or 0)
-    left = float(opts.get("left", 0) or 0)
+    top = max(0.0, opt_float(opts, "top", 0.0))
+    right = max(0.0, opt_float(opts, "right", 0.0))
+    bottom = max(0.0, opt_float(opts, "bottom", 0.0))
+    left = max(0.0, opt_float(opts, "left", 0.0))
     unit = str(opts.get("unit", "mm"))
     scale = 72.0 / 25.4 if unit == "mm" else 1.0
 
@@ -140,13 +140,17 @@ def handle_pdf_crop(files: List[Path], opts: Dict[str, Any], ctx: JobContext) ->
             ctx.progress(int(((i + 1) / max(total, 1)) * 90), f"Cropping page {i + 1}/{total}...")
             page = doc[i]
             r = page.rect
-            nr = fitz.Rect(
+            vis_nr = fitz.Rect(
                 r.x0 + left * scale,
                 r.y0 + top * scale,
                 r.x1 - right * scale,
                 r.y1 - bottom * scale,
             )
-            if nr.width <= 10 or nr.height <= 10:
+            if vis_nr.width <= 10 or vis_nr.height <= 10:
+                raise ToolError("Crop margins are larger than the page.", "Reduce the margin values.")
+            # Transform displayed (possibly rotated) coordinates back to unrotated MediaBox coordinates
+            nr = (vis_nr * page.derotation_matrix).normalize() & page.mediabox
+            if nr.is_empty or nr.width <= 10 or nr.height <= 10:
                 raise ToolError("Crop margins are larger than the page.", "Reduce the margin values.")
             page.set_cropbox(nr)
         out = ctx.work_dir / f"{src.stem}_cropped.pdf"

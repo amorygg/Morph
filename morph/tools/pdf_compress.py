@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 from morph.capabilities import find_binary
-from morph.tools.base import JobContext, ToolError, ToolOption, ToolResult, ToolSpec, human_size
+from morph.tools.base import JobContext, ToolError, ToolOption, ToolResult, ToolSpec, human_size, opt_float, opt_int
 
 
 def _open_fitz(path: Path, password: str = ""):
@@ -82,7 +82,7 @@ def _compress_with_pymupdf(src: Path, dst: Path, jpeg_quality: int, max_dim: int
                     im.save(buf, format="JPEG", quality=jpeg_quality, optimize=True)
                     new_bytes = buf.getvalue()
                     if len(new_bytes) < len(raw):
-                        doc.update_stream(xref, new_bytes)
+                        doc.update_stream(xref, new_bytes, compress=False)
                         doc.xref_set_key(xref, "Filter", "/DCTDecode")
                         doc.xref_set_key(xref, "ColorSpace", "/DeviceRGB")
                         doc.xref_set_key(xref, "BitsPerComponent", "8")
@@ -102,7 +102,7 @@ def handle_pdf_compress(files: List[Path], opts: Dict[str, Any], ctx: JobContext
     src = files[0]
     password = opts.get("password", "")
     mode = str(opts.get("mode", "medium")).lower()
-    target_kb = float(opts.get("target_kb", 500) or 500)
+    target_kb = opt_float(opts, "target_kb", 500.0)
 
     # Unlock first if password given
     working_src = src

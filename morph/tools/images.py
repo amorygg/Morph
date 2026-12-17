@@ -6,7 +6,39 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 from morph.capabilities import find_binary, has_python_module
-from morph.tools.base import JobContext, ToolError, ToolOption, ToolResult, ToolSpec, human_size
+from morph.tools.base import JobContext, ToolError, ToolOption, ToolResult, ToolSpec, human_size, opt_float, opt_int
+
+
+def _flatten_to_rgb(im, bg_color: str = "#FFFFFF"):
+    """Safely convert RGBA/LA/palette/CMYK images to RGB, compositing transparency onto bg_color."""
+    from PIL import Image, ImageColor
+
+    if im.mode == "RGB":
+        return im
+    if im.mode == "P":
+        im = im.convert("RGBA" if "transparency" in im.info else "RGB")
+    if im.mode in ("RGBA", "LA"):
+        rgb_bg = ImageColor.getrgb(bg_color or "#FFFFFF")[:3]
+        bg = Image.new("RGB", im.size, rgb_bg)
+        rgba = im.convert("RGBA")
+        bg.paste(rgba, mask=rgba.split()[-1])
+        return bg
+    return im.convert("RGB")
+
+
+def _open_fitz_checked(path: Path, password: str = ""):
+    import pymupdf as fitz
+
+    doc = fitz.open(path)
+    if doc.is_encrypted:
+        if not password or not doc.authenticate(password):
+            doc.close()
+            raise ToolError(
+                f"'{path.name}' is password-protected.",
+                "Enter the PDF password to continue.",
+                code="password_required",
+            )
+    return doc
 
 
 def _register_heif() -> None:
@@ -40,14 +72,12 @@ def handle_image_convert(files: List[Path], opts: Dict[str, Any], ctx: JobContex
     for i, f in enumerate(files):
         ctx.progress(int(((i + 1) / len(files)) * 90), f"Converting {f.name} to {target.upper()}...")
         im = _open_image(f)
-        if pil_fmt in ("JPEG", "BMP") and im.mode in ("RGBA", "LA", "P"):
-            bg = Image.new("RGB", im.size, (255, 255, 255))
-            if im.mode == "P":
-                im = im.convert("RGBA")
-            bg.paste(im, mask=im.split()[-1] if im.mode in ("RGBA", "LA") else None)
-            im = bg
-        elif pil_fmt in ("JPEG", "BMP") and im.mode != "RGB":
+        if pil_fmt in ("JPEG", "BMP"):
+            im = _flatten_to_rgb(im, "#FFFFFF")
+        elif im.mode == "CMYK" and pil_fmt != "TIFF":
             im = im.convert("RGB")
+        elif im.mode == "P" and pil_fmt in ("WEBP", "AVIF"):
+            im = im.convert("RGBA" if "transparency" in im.info else "RGB")
 
         out = ctx.work_dir / f"{f.stem}.{target}"
         save_kwargs: Dict[str, Any] = {}
@@ -261,17 +291,31 @@ def handle_remove_metadata(files: List[Path], opts: Dict[str, Any], ctx: JobCont
                         del xmp[k]
                 pdf.save(out)
             outputs.append(out)
-        elif ext in (".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tiff", ".tif"):
+        elif ext in (".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tiff", ".tif", ".heic", ".heif"):
             from PIL import Image
 
             im = _open_image(f)
-            clean = Image.new(im.mode, im.size)
-            pixels = im.get_flattened_data() if hasattr(im, "get_flattened_data") else im.getdata()
-            clean.putdata(list(pixels))
-            save_kw = {"quality": 95, "optimize": True} if ext in (".jpg", ".jpeg", ".webp") else {"optimize": True}
-            if ext in (".jpg", ".jpeg") and clean.mode != "RGB":
-                clean = clean.convert("RGB")
-            clean.save(out, **save_kw)
+            # Preserve palette PNG colors and convert CMYK/HEIC cleanly before stripping metadata
+            if im.mode == "P":
+                im = im.convert("RGBA" if "transparency" in im.info else "RGB")
+            elif im.mode == "CMYK" and ext not in (".tiff", ".tif"):
+                im = im.convert("RGB")
+
+            if ext in (".heic", ".heif"):
+                out = ctx.work_dir / f"{f.stem}_clean.jpg"
+                clean = _flatten_to_rgb(im, "#FFFFFF")
+                out_clean = Image.new("RGB", clean.size)
+                pixels = clean.get_flattened_data() if hasattr(clean, "get_flattened_data") else clean.getdata()
+                out_clean.putdata(list(pixels))
+                out_clean.save(out, format="JPEG", quality=95, optimize=True)
+            else:
+                if ext in (".jpg", ".jpeg", ".bmp"):
+                    im = _flatten_to_rgb(im, "#FFFFFF")
+                clean = Image.new(im.mode, im.size)
+                pixels = im.get_flattened_data() if hasattr(im, "get_flattened_data") else im.getdata()
+                clean.putdata(list(pixels))
+                save_kw = {"quality": 95, "optimize": True} if ext in (".jpg", ".jpeg", ".webp") else {"optimize": True}
+                clean.save(out, **save_kw)
             outputs.append(out)
         else:
             raise ToolError(
@@ -406,9 +450,10 @@ def handle_id_safe_watermark(files: List[Path], opts: Dict[str, Any], ctx: JobCo
     import pymupdf as fitz
     from PIL import Image
 
+    password = str(opts.get("password", ""))
     purpose = str(opts.get("purpose", "VERIFICATION")).strip().upper() or "VERIFICATION"
     date_str = str(opts.get("date_label", "")).strip() or datetime.date.today().strftime("%d %b %Y").upper()
-    opacity = max(0.1, min(0.85, float(opts.get("opacity", 0.32) or 0.32)))
+    opacity = max(0.1, min(0.85, opt_float(opts, "opacity", 0.32)))
     color = str(opts.get("color", "#B3261E")) or "#B3261E"
     style = str(opts.get("style", "tiled"))
     stamp_text = f"FOR {purpose} ONLY · {date_str}"
@@ -418,7 +463,7 @@ def handle_id_safe_watermark(files: List[Path], opts: Dict[str, Any], ctx: JobCo
         ctx.progress(int(((i + 1) / len(files)) * 90), f"Protecting {f.name}...")
         ext = f.suffix.lower()
         if ext == ".pdf":
-            doc = fitz.open(f)
+            doc = _open_fitz_checked(f, password)
             try:
                 dst = fitz.open()
                 for pno in range(doc.page_count):
@@ -442,7 +487,7 @@ def handle_id_safe_watermark(files: List[Path], opts: Dict[str, Any], ctx: JobCo
             out_ext = ".png" if ext == ".png" else ".jpg"
             out = ctx.work_dir / f"{f.stem}_safe{out_ext}"
             if out_ext == ".jpg":
-                stamped.convert("RGB").save(out, format="JPEG", quality=92, optimize=True)
+                _flatten_to_rgb(stamped, "#FFFFFF").save(out, format="JPEG", quality=92, optimize=True)
             else:
                 stamped.save(out, format="PNG", optimize=True)
             outputs.append(out)
@@ -475,20 +520,21 @@ def handle_image_watermark(files: List[Path], opts: Dict[str, Any], ctx: JobCont
 
 def handle_image_stitch(files: List[Path], opts: Dict[str, Any], ctx: JobContext) -> ToolResult:
     """Stitch multiple images or all pages of a PDF into one continuous vertical/horizontal image."""
-    import pymupdf as fitz
     from PIL import Image
 
+    password = str(opts.get("password", ""))
     direction = str(opts.get("direction", "vertical"))
-    gap = max(0, min(120, int(opts.get("gap", 0) or 0)))
+    gap = max(0, min(120, opt_int(opts, "gap", 0)))
     bg_hex = str(opts.get("bg_color", "#FFFFFF")) or "#FFFFFF"
     out_fmt = str(opts.get("format", "png")).lower()
-    dpi = int(opts.get("dpi", 140) or 140)
+    dpi = opt_int(opts, "dpi", 140)
+    ext = "jpg" if out_fmt in ("jpg", "jpeg") else "png"
 
     frames: List[Image.Image] = []
     for idx, f in enumerate(files):
         ctx.progress(int(((idx + 1) / len(files)) * 55), f"Loading {f.name}...")
         if f.suffix.lower() == ".pdf":
-            doc = fitz.open(f)
+            doc = _open_fitz_checked(f, password)
             try:
                 for pno in range(min(doc.page_count, 50)):
                     pix = doc[pno].get_pixmap(dpi=dpi)
@@ -496,19 +542,29 @@ def handle_image_stitch(files: List[Path], opts: Dict[str, Any], ctx: JobContext
             finally:
                 doc.close()
         else:
-            frames.append(_open_image(f).convert("RGB"))
+            frames.append(_flatten_to_rgb(_open_image(f), bg_hex))
 
     if not frames:
         raise ToolError("No images or PDF pages found to stitch.")
 
     ctx.progress(72, f"Stitching {len(frames)} frame(s) ({direction})...")
+    max_jpg_dim = 65000
+    scaled_note = ""
+
     if direction == "horizontal":
         target_h = max(im.height for im in frames)
         scaled = [
-            im if im.height == target_h else im.resize((int(round(im.width * target_h / im.height)), target_h), Image.Resampling.LANCZOS)
+            im if im.height == target_h else im.resize((max(1, int(round(im.width * target_h / im.height))), target_h), Image.Resampling.LANCZOS)
             for im in frames
         ]
         total_w = sum(im.width for im in scaled) + gap * (len(scaled) - 1)
+        if ext == "jpg" and max(total_w, target_h) > max_jpg_dim:
+            factor = max_jpg_dim / float(max(total_w, target_h))
+            target_h = max(1, int(target_h * factor))
+            gap = int(gap * factor)
+            scaled = [im.resize((max(1, int(im.width * factor)), target_h), Image.Resampling.LANCZOS) for im in scaled]
+            total_w = sum(im.width for im in scaled) + gap * (len(scaled) - 1)
+            scaled_note = " (scaled to fit JPEG 65,000 px limit)"
         canvas = Image.new("RGB", (total_w, target_h), bg_hex)
         x = 0
         for im in scaled:
@@ -517,17 +573,23 @@ def handle_image_stitch(files: List[Path], opts: Dict[str, Any], ctx: JobContext
     else:
         target_w = max(im.width for im in frames)
         scaled = [
-            im if im.width == target_w else im.resize((target_w, int(round(im.height * target_w / im.width))), Image.Resampling.LANCZOS)
+            im if im.width == target_w else im.resize((target_w, max(1, int(round(im.height * target_w / im.width)))), Image.Resampling.LANCZOS)
             for im in frames
         ]
         total_h = sum(im.height for im in scaled) + gap * (len(scaled) - 1)
+        if ext == "jpg" and max(target_w, total_h) > max_jpg_dim:
+            factor = max_jpg_dim / float(max(target_w, total_h))
+            target_w = max(1, int(target_w * factor))
+            gap = int(gap * factor)
+            scaled = [im.resize((target_w, max(1, int(im.height * factor))), Image.Resampling.LANCZOS) for im in scaled]
+            total_h = sum(im.height for im in scaled) + gap * (len(scaled) - 1)
+            scaled_note = " (scaled to fit JPEG 65,000 px limit)"
         canvas = Image.new("RGB", (target_w, total_h), bg_hex)
         y = 0
         for im in scaled:
             canvas.paste(im, (0, y))
             y += im.height + gap
 
-    ext = "jpg" if out_fmt in ("jpg", "jpeg") else "png"
     out = ctx.work_dir / f"stitched_{direction}.{ext}"
     if ext == "jpg":
         canvas.save(out, format="JPEG", quality=92, optimize=True)
@@ -535,7 +597,7 @@ def handle_image_stitch(files: List[Path], opts: Dict[str, Any], ctx: JobContext
         canvas.save(out, format="PNG", optimize=True)
     return ToolResult(
         output_paths=[out],
-        summary=f"Stitched {len(frames)} image(s) into {canvas.width} × {canvas.height} px {ext.upper()}.",
+        summary=f"Stitched {len(frames)} image(s) into {canvas.width} × {canvas.height} px {ext.upper()}{scaled_note}.",
     )
 
 
@@ -547,8 +609,8 @@ def handle_image_collage(files: List[Path], opts: Dict[str, Any], ctx: JobContex
     if len(files) < 2:
         raise ToolError("Drop at least 2 images to make a collage.", "Select 2 to 9 photos.")
     cols_opt = str(opts.get("columns", "auto"))
-    cell_px = max(200, min(1600, int(opts.get("cell_size", 640) or 640)))
-    gap = max(0, min(80, int(opts.get("gap", 12) or 12)))
+    cell_px = max(200, min(1600, opt_int(opts, "cell_size", 640)))
+    gap = max(0, min(80, opt_int(opts, "gap", 12)))
     bg_hex = str(opts.get("bg_color", "#FFFFFF")) or "#FFFFFF"
 
     selected = files[:9]
@@ -561,7 +623,7 @@ def handle_image_collage(files: List[Path], opts: Dict[str, Any], ctx: JobContex
 
     for idx, f in enumerate(selected):
         ctx.progress(int(((idx + 1) / len(selected)) * 90), f"Placing {f.name}...")
-        im = ImageOps.fit(_open_image(f).convert("RGB"), (cell_px, cell_px), method=Image.Resampling.LANCZOS)
+        im = ImageOps.fit(_flatten_to_rgb(_open_image(f), bg_hex), (cell_px, cell_px), method=Image.Resampling.LANCZOS)
         r, c = divmod(idx, cols)
         x = gap + c * (cell_px + gap)
         y = gap + r * (cell_px + gap)
@@ -680,7 +742,7 @@ TOOLS: List[ToolSpec] = [
         group="Security",
         description="Strip GPS coordinates, camera info, and author metadata cleanly before sharing.",
         action_label="Strip metadata",
-        accepted_exts=(".jpg", ".jpeg", ".png", ".webp", ".tiff", ".tif", ".pdf", ".mp4", ".mov", ".mp3"),
+        accepted_exts=(".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".tiff", ".tif", ".pdf", ".mp4", ".mov", ".mp3"),
         min_files=1,
         max_files=0,
         required_python=("PIL",),

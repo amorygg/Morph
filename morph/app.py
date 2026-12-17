@@ -10,6 +10,7 @@ import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
@@ -46,12 +47,10 @@ app = FastAPI(title="Morph", version="1.0.0", lifespan=lifespan)
 async def local_security_middleware(request: Request, call_next):
     """Block cross-origin browser requests from external sites and add strict local security headers."""
     origin = request.headers.get("origin")
-    if origin and not (
-        origin.startswith("http://127.0.0.1")
-        or origin.startswith("http://localhost")
-        or origin.startswith("http://testserver")
-    ):
-        return JSONResponse({"detail": "Cross-origin requests from external sites are blocked."}, status_code=403)
+    if origin:
+        parsed = urlparse(origin)
+        if parsed.scheme != "http" or parsed.hostname not in ("127.0.0.1", "localhost", "testserver"):
+            return JSONResponse({"detail": "Cross-origin requests from external sites are blocked."}, status_code=403)
 
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"

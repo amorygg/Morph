@@ -50,7 +50,7 @@ BUILTIN_RECIPES: List[Dict[str, Any]] = [
         "id": "clean-scan-pdf",
         "name": "Clean Scan to Compact PDF",
         "description": "Enhance phone photos into a PDF and compress for sharing.",
-        "accepted_exts": [".jpg", ".jpeg", ".png", ".webp", ".heic"],
+        "accepted_exts": [".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"],
         "builtin": True,
         "steps": [
             {"tool_id": "pdf_scan", "options": {"enhance": True}},

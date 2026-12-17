@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import io
 import json
+import re
 import shutil
 import zipfile
 from pathlib import Path
@@ -11,7 +13,9 @@ from typing import Any, Dict, List
 
 from morph.capabilities import has_python_module
 from morph.config import sanitize_filename
-from morph.tools.base import JobContext, ToolError, ToolOption, ToolResult, ToolSpec, pack_zip
+from morph.tools.base import JobContext, ToolError, ToolOption, ToolResult, ToolSpec, opt_int, pack_zip
+
+_NUMERIC_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$")
 
 
 def handle_zip_pack(files: List[Path], opts: Dict[str, Any], ctx: JobContext) -> ToolResult:
@@ -70,8 +74,8 @@ def handle_zip_extract(files: List[Path], opts: Dict[str, Any], ctx: JobContext)
 
 def handle_batch_rename(files: List[Path], opts: Dict[str, Any], ctx: JobContext) -> ToolResult:
     prefix = sanitize_filename(str(opts.get("prefix", "file")).strip() or "file", fallback="file")
-    start = int(opts.get("start_num", 1) or 1)
-    pad = max(1, min(6, int(opts.get("padding", 2) or 2)))
+    start = max(0, opt_int(opts, "start_num", 1))
+    pad = max(1, min(6, opt_int(opts, "padding", 2)))
     lowercase = bool(opts.get("lowercase_ext", True))
 
     outputs: List[Path] = []
@@ -162,6 +166,35 @@ def handle_checksum(files: List[Path], opts: Dict[str, Any], ctx: JobContext) ->
     )
 
 
+def _stringify_cell(val: Any) -> Any:
+    """Serialize nested dicts/lists as valid JSON strings; keep scalars intact."""
+    if val is None:
+        return ""
+    if isinstance(val, (dict, list)):
+        return json.dumps(val, ensure_ascii=False)
+    return val
+
+
+def _safe_excel_value(val: Any) -> Any:
+    """Neutralize Excel formula injection on string cells starting with =, +, -, @, tab, or CR."""
+    v = _stringify_cell(val)
+    if isinstance(v, str) and v:
+        if v[0] in ("=", "@", "\t", "\r") or (v[0] in ("+", "-") and not _NUMERIC_RE.match(v.strip())):
+            return "'" + v
+    return v
+
+
+def _detect_csv_delimiter(sample: str) -> str:
+    try:
+        dialect = csv.Sniffer().sniff(sample, delimiters=",;\t|")
+        return dialect.delimiter
+    except csv.Error:
+        first_line = sample.splitlines()[0] if sample else ""
+        counts = {d: first_line.count(d) for d in (",", ";", "\t", "|")}
+        best = max(counts, key=counts.get)
+        return best if counts[best] > 0 else ","
+
+
 def handle_data_convert(files: List[Path], opts: Dict[str, Any], ctx: JobContext) -> ToolResult:
     """Convert spreadsheets & structured data between XLSX, CSV, and JSON (or pretty-print/minify JSON)."""
     import openpyxl
@@ -170,7 +203,6 @@ def handle_data_convert(files: List[Path], opts: Dict[str, Any], ctx: JobContext
     ext = src.suffix.lower()
     target = str(opts.get("target_format", "csv")).lower()
 
-    # Read source into list of dicts/rows or raw JSON
     rows: List[List[Any]] = []
     raw_json = None
 
@@ -182,20 +214,22 @@ def handle_data_convert(files: List[Path], opts: Dict[str, Any], ctx: JobContext
         wb.close()
     elif ext == ".csv":
         text = src.read_text(encoding="utf-8-sig", errors="replace")
-        rows = list(csv.reader(text.splitlines()))
+        delim = _detect_csv_delimiter(text[:8192])
+        rows = list(csv.reader(io.StringIO(text, newline=""), delimiter=delim))
     elif ext == ".json":
         text = src.read_text(encoding="utf-8", errors="replace")
         try:
             raw_json = json.loads(text)
         except json.JSONDecodeError as exc:
             raise ToolError(f"Invalid JSON at line {exc.lineno}, column {exc.colno}.", str(exc))
-        if isinstance(raw_json, list) and raw_json and isinstance(raw_json[0], dict):
-            headers = list(dict.fromkeys(k for item in raw_json if isinstance(item, dict) for k in item.keys()))
-            rows = [headers] + [[item.get(h, "") if isinstance(item, dict) else "" for h in headers] for item in raw_json]
+        if isinstance(raw_json, list) and raw_json and all(isinstance(item, dict) for item in raw_json):
+            headers = list(dict.fromkeys(k for item in raw_json for k in item.keys()))
+            rows = [headers] + [[_stringify_cell(item.get(h, "")) for h in headers] for item in raw_json]
         elif isinstance(raw_json, dict):
-            rows = [["Key", "Value"]] + [[k, json.dumps(v) if isinstance(v, (dict, list)) else v] for k, v in raw_json.items()]
+            rows = [["Key", "Value"]] + [[k, _stringify_cell(v)] for k, v in raw_json.items()]
         else:
-            rows = [["Value"]] + [[item] for item in (raw_json if isinstance(raw_json, list) else [raw_json])]
+            items = raw_json if isinstance(raw_json, list) else [raw_json]
+            rows = [["Value"]] + [[_stringify_cell(item)] for item in items]
     else:
         raise ToolError("Unsupported data format.", "Drop an .xlsx, .csv, or .json file.")
 
@@ -207,14 +241,15 @@ def handle_data_convert(files: List[Path], opts: Dict[str, Any], ctx: JobContext
         ws = wb.active
         ws.title = "Data"
         for r in rows:
-            ws.append(r)
+            ws.append([_safe_excel_value(c) for c in r])
         wb.save(str(out))
         summary = f"Converted to Excel workbook ({len(rows)} rows)."
     elif target == "csv":
         out = ctx.work_dir / f"{src.stem}.csv"
         with out.open("w", newline="", encoding="utf-8") as fp:
             writer = csv.writer(fp)
-            writer.writerows(rows)
+            for r in rows:
+                writer.writerow([_stringify_cell(c) for c in r])
         preview = out.read_text(encoding="utf-8")[:5000]
         summary = f"Converted to CSV ({len(rows)} rows)."
     elif target in ("json_pretty", "json_min"):

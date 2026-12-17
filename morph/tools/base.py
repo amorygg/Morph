@@ -195,8 +195,30 @@ def pack_zip(paths: List[Path], zip_path: Path) -> Path:
     return zip_path
 
 
+def opt_int(opts: Dict[str, Any], key: str, default: int) -> int:
+    """Safely parse integer option without treating 0 as missing."""
+    val = opts.get(key, None)
+    if val is None or val == "":
+        return default
+    try:
+        return int(float(val))
+    except (TypeError, ValueError):
+        raise ToolError(f"Invalid number for '{key}': '{val}'.", "Enter a valid whole number.")
+
+
+def opt_float(opts: Dict[str, Any], key: str, default: float) -> float:
+    """Safely parse float option without treating 0.0 as missing."""
+    val = opts.get(key, None)
+    if val is None or val == "":
+        return default
+    try:
+        return float(val)
+    except (TypeError, ValueError):
+        raise ToolError(f"Invalid number for '{key}': '{val}'.", "Enter a valid number.")
+
+
 def parse_page_selection(spec: str, total_pages: int) -> List[int]:
-    """Parse 1-based page spec like '1-3, 5, 8-10' into sorted 0-based indices."""
+    """Parse 1-based page spec like '1-3, 5, 8-10' into 0-based indices."""
     if not spec or not spec.strip():
         return list(range(total_pages))
     indices: List[int] = []
@@ -204,24 +226,30 @@ def parse_page_selection(spec: str, total_pages: int) -> List[int]:
         part = part.strip()
         if not part:
             continue
-        if "-" in part:
-            pieces = part.split("-", 1)
-            start = int(pieces[0].strip()) if pieces[0].strip() else 1
-            end = int(pieces[1].strip()) if pieces[1].strip() else total_pages
-            if start < 1 or end > total_pages or start > end:
-                raise ToolError(
-                    f"Page range '{part}' is out of bounds.",
-                    f"Enter page numbers between 1 and {total_pages}.",
-                )
-            indices.extend(range(start - 1, end))
-        else:
-            num = int(part)
-            if num < 1 or num > total_pages:
-                raise ToolError(
-                    f"Page {num} is out of bounds.",
-                    f"Enter page numbers between 1 and {total_pages}.",
-                )
-            indices.append(num - 1)
+        try:
+            if "-" in part:
+                pieces = part.split("-", 1)
+                start = int(pieces[0].strip()) if pieces[0].strip() else 1
+                end = int(pieces[1].strip()) if pieces[1].strip() else total_pages
+                if start < 1 or end > total_pages or start > end:
+                    raise ToolError(
+                        f"Page range '{part}' is out of bounds.",
+                        f"Enter page numbers between 1 and {total_pages}.",
+                    )
+                indices.extend(range(start - 1, end))
+            else:
+                num = int(part)
+                if num < 1 or num > total_pages:
+                    raise ToolError(
+                        f"Page {num} is out of bounds.",
+                        f"Enter page numbers between 1 and {total_pages}.",
+                    )
+                indices.append(num - 1)
+        except ValueError:
+            raise ToolError(
+                f"Invalid page selection '{part}'.",
+                f"Use numbers and ranges like '1-3, 5' (between 1 and {total_pages}).",
+            )
     if not indices:
         raise ToolError("No valid pages selected.", f"Enter pages between 1 and {total_pages}.")
     return indices

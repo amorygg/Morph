@@ -6,7 +6,7 @@ import math
 from pathlib import Path
 from typing import Any, Dict, List
 
-from morph.tools.base import JobContext, ToolError, ToolOption, ToolResult, ToolSpec, parse_page_selection
+from morph.tools.base import JobContext, ToolError, ToolOption, ToolResult, ToolSpec, opt_float, opt_int, parse_page_selection
 
 
 def _open_pikepdf(path: Path, password: str = ""):
@@ -215,11 +215,16 @@ def handle_pdf_organize(files: List[Path], opts: Dict[str, Any], ctx: JobContext
     with _open_pikepdf(src_path, password) as src:
         total = len(src.pages)
         if isinstance(plan_raw, str) and plan_raw.strip():
+            plan = None
             try:
-                plan = json.loads(plan_raw)
+                parsed = json.loads(plan_raw)
+                if isinstance(parsed, list):
+                    plan = parsed
             except json.JSONDecodeError:
-                # Allow simple comma-separated order like "3,1,2"
-                plan = [{"page": int(x.strip()), "rotate": 0} for x in plan_raw.split(",") if x.strip()]
+                pass
+            if plan is None:
+                indices = parse_page_selection(plan_raw, total)
+                plan = [{"page": idx + 1, "rotate": 0} for idx in indices]
         elif isinstance(plan_raw, list):
             plan = plan_raw
         else:
@@ -313,7 +318,7 @@ def handle_pdf_nup(files: List[Path], opts: Dict[str, Any], ctx: JobContext) -> 
     src_path = files[0]
     password = opts.get("password", "")
     layout = str(opts.get("pages_per_sheet", "2"))
-    margin = float(opts.get("margin_pt", 16) or 16)
+    margin = max(0.0, opt_float(opts, "margin_pt", 16.0))
 
     src = fitz.open(src_path)
     if src.is_encrypted:

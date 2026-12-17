@@ -93,6 +93,23 @@ def handle_scan_to_pdf(files: List[Path], opts: Dict[str, Any], ctx: JobContext)
         data = np.frombuffer(f.read_bytes(), dtype=np.uint8)
         img = cv2.imdecode(data, cv2.IMREAD_COLOR)
         if img is None:
+            # Fallback via Pillow + pillow_heif (handles HEIC/HEIF, WebP variants, etc.)
+            from PIL import Image, ImageOps
+
+            if has_python_module("pillow_heif"):
+                try:
+                    import pillow_heif
+
+                    pillow_heif.register_heif_opener()
+                except Exception:
+                    pass
+            try:
+                with Image.open(f) as pil_im:
+                    pil_im = ImageOps.exif_transpose(pil_im).convert("RGB")
+                    img = cv2.cvtColor(np.array(pil_im), cv2.COLOR_RGB2BGR)
+            except Exception:
+                img = None
+        if img is None:
             raise ToolError(f"Could not decode image '{f.name}'.")
 
         if auto_crop:
@@ -375,7 +392,7 @@ TOOLS: List[ToolSpec] = [
         group="Organize",
         description="Auto-crop paper edges and remove shadows from phone photos into an A4 PDF.",
         action_label="Scan to PDF",
-        accepted_exts=(".jpg", ".jpeg", ".png", ".webp"),
+        accepted_exts=(".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"),
         min_files=1,
         max_files=0,
         options=[

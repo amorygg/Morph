@@ -318,4 +318,238 @@ def test_new_tools_and_output_chaining(tmp_path: Path):
         assert "Pen" in (d_json.get("preview_text") or "")
 
 
+def test_regression_all_17_reported_bugs(tmp_path: Path):
+    import csv
+    import json
+    import openpyxl
+    import pikepdf
+    import pillow_heif
+    import threading
+    from morph.tools.base import JobContext, ToolError, parse_page_selection
+    from morph.tools.pdf_compress import _compress_with_pymupdf
+
+    ctx_dir = tmp_path / "work"
+    ctx_dir.mkdir()
+    ctx = JobContext("reg", ctx_dir, lambda p, m: None, threading.Event())
+
+    # --- Bug 1: Compress PDF without Ghostscript must store uncompressed DCTDecode JPEG stream ---
+    big_img = tmp_path / "big.png"
+    # Noisy gradient image > 12 KB so compressor re-encodes it
+    grad = Image.new("RGB", (500, 500))
+    grad.putdata([((x * 3) % 255, (y * 5) % 255, ((x + y) * 7) % 255) for y in range(500) for x in range(500)])
+    grad.save(big_img, format="PNG")
+    pdf_img = tmp_path / "with_img.pdf"
+    doc = fitz.open()
+    p = doc.new_page(width=595, height=842)
+    p.insert_image(fitz.Rect(40, 40, 540, 540), filename=str(big_img))
+    doc.save(pdf_img)
+    doc.close()
+
+    comp_out = tmp_path / "comp_pymupdf.pdf"
+    _compress_with_pymupdf(pdf_img, comp_out, jpeg_quality=60, max_dim=400, ctx=ctx)
+    cdoc = fitz.open(comp_out)
+    xrefs = [im[0] for im in cdoc[0].get_images(full=True)]
+    assert xrefs
+    extracted = cdoc.extract_image(xrefs[0])
+    # Must open cleanly as valid JPEG bytes (not double-flate corrupted)
+    assert extracted["image"][:2] == b"\xff\xd8"
+    opened = Image.open(io.BytesIO(extracted["image"]))
+    opened.verify()
+    cdoc.close()
+
+    # --- Bug 2: Remove metadata must preserve palette ("P") PNG colors (not turn black) ---
+    pal_png = tmp_path / "palette.png"
+    Image.new("RGB", (60, 60), (43, 108, 176)).convert("P", palette=Image.Palette.ADAPTIVE).save(pal_png, format="PNG")
+    with TestClient(app) as client:
+        with pal_png.open("rb") as fp:
+            up_p = client.post("/api/upload", files=[("files", ("palette.png", fp, "image/png"))])
+        r_rm = client.post(
+            "/api/run",
+            json={"tool_id": "remove_metadata", "session_id": up_p.json()["session_id"], "file_ids": [up_p.json()["files"][0]["id"]], "options": {}},
+        )
+        d_rm = _wait_job(client, r_rm.json()["id"])
+        assert d_rm["status"] == "done", d_rm
+        cleaned_im = Image.open(io.BytesIO(client.get(d_rm["download_url"]).content)).convert("RGB")
+        px = cleaned_im.getpixel((30, 30))
+        assert px != (0, 0, 0) and px[2] > 140, f"Palette PNG turned wrong color: {px}"
+
+        # --- Bug 3: Cross-origin bypass http://localhost.evil.com must be blocked ---
+        bypass = client.get("/api/bootstrap", headers={"Origin": "http://localhost.evil.com"})
+        assert bypass.status_code == 403
+        bypass2 = client.get("/api/bootstrap", headers={"Origin": "http://127.0.0.1.attacker.io"})
+        assert bypass2.status_code == 403
+        ok_orig = client.get("/api/bootstrap", headers={"Origin": "http://localhost:3000"})
+        assert ok_orig.status_code == 200
+
+        # --- Bug 4: Shareable Photo & Clean Scan recipes must succeed on HEIC ---
+        heic_path = tmp_path / "phone.heic"
+        heif_file = pillow_heif.from_pillow(Image.new("RGB", (320, 240), (80, 140, 200)))
+        heif_file.save(heic_path)
+        with heic_path.open("rb") as fh:
+            up_h = client.post("/api/upload", files=[("files", ("phone.heic", fh, "image/heic"))])
+        h_sid = up_h.json()["session_id"]
+        h_fid = up_h.json()["files"][0]["id"]
+        for rec_id in ("shareable-photo", "clean-scan-pdf"):
+            r_rec = client.post("/api/recipes/run", json={"recipe_id": rec_id, "session_id": h_sid, "file_ids": [h_fid]})
+            d_rec = _wait_job(client, r_rec.json()["id"])
+            assert d_rec["status"] == "done", f"Recipe {rec_id} failed on HEIC: {d_rec}"
+
+        # --- Bug 5 & 16: Entering 0 must NOT fall back to defaults ---
+        pdf3 = _make_sample_pdf(tmp_path / "three.pdf", pages=3)
+        with pdf3.open("rb") as f3:
+            up3 = client.post("/api/upload", files=[("files", ("three.pdf", f3, "application/pdf"))])
+        sid3, fid3 = up3.json()["session_id"], up3.json()["files"][0]["id"]
+
+        # Page numbers start_num=0 -> "0" appears on page 1
+        r_pn = client.post("/api/run", json={"tool_id": "pdf_page_numbers", "session_id": sid3, "file_ids": [fid3], "options": {"start_num": 0, "format": "PG:{n}"}})
+        d_pn = _wait_job(client, r_pn.json()["id"])
+        assert d_pn["status"] == "done", d_pn
+        pn_doc = fitz.open(stream=client.get(d_pn["download_url"]).content, filetype="pdf")
+        assert "PG:0" in pn_doc[0].get_text("text")
+        pn_doc.close()
+
+        # N-up margin=0 & Watermark angle=0
+        r_nu = client.post("/api/run", json={"tool_id": "pdf_nup", "session_id": sid3, "file_ids": [fid3], "options": {"pages_per_sheet": "2", "margin_pt": 0}})
+        assert _wait_job(client, r_nu.json()["id"])["status"] == "done"
+        r_wm = client.post("/api/run", json={"tool_id": "pdf_watermark", "session_id": sid3, "file_ids": [fid3], "options": {"text": "ZERO", "angle": 0}})
+        assert _wait_job(client, r_wm.json()["id"])["status"] == "done"
+
+        # Batch rename start_num=0 -> first file ends with -00.png
+        r_br = client.post("/api/run", json={"tool_id": "batch_rename", "session_id": up_p.json()["session_id"], "file_ids": [up_p.json()["files"][0]["id"]], "options": {"prefix": "item", "start_num": 0, "padding": 2}})
+        d_br = _wait_job(client, r_br.json()["id"])
+        assert d_br["status"] == "done" and d_br["output_filename"] == "item-00.png", d_br
+
+        # --- Bug 6: Organize PDF with single page number "3" ---
+        r_org = client.post("/api/run", json={"tool_id": "pdf_organize", "session_id": sid3, "file_ids": [fid3], "options": {"page_plan": "3"}})
+        d_org = _wait_job(client, r_org.json()["id"])
+        assert d_org["status"] == "done", d_org
+        org_doc = fitz.open(stream=client.get(d_org["download_url"]).content, filetype="pdf")
+        assert org_doc.page_count == 1 and "Morph Page 3" in org_doc[0].get_text("text")
+        org_doc.close()
+
+        # --- Bug 7: Crop PDF on rotated pages (90, 180, 270) ---
+        rot_pdf = tmp_path / "rotated.pdf"
+        rdoc = fitz.open()
+        for deg in (0, 90, 180, 270):
+            rp = rdoc.new_page(width=595, height=842)
+            rp.set_rotation(deg)
+        rdoc.save(rot_pdf)
+        rdoc.close()
+        with rot_pdf.open("rb") as fr:
+            up_r = client.post("/api/upload", files=[("files", ("rotated.pdf", fr, "application/pdf"))])
+        r_cr = client.post("/api/run", json={"tool_id": "pdf_crop", "session_id": up_r.json()["session_id"], "file_ids": [up_r.json()["files"][0]["id"]], "options": {"unit": "mm", "top": 10, "right": 10, "bottom": 10, "left": 10}})
+        d_cr = _wait_job(client, r_cr.json()["id"])
+        assert d_cr["status"] == "done", d_cr
+
+        # --- Bug 8: CMYK JPEG to PNG ---
+        cmyk_jpg = tmp_path / "cmyk.jpg"
+        Image.new("CMYK", (120, 80), (10, 80, 90, 0)).save(cmyk_jpg, format="JPEG")
+        with cmyk_jpg.open("rb") as fc:
+            up_c = client.post("/api/upload", files=[("files", ("cmyk.jpg", fc, "image/jpeg"))])
+        r_c = client.post("/api/run", json={"tool_id": "image_convert", "session_id": up_c.json()["session_id"], "file_ids": [up_c.json()["files"][0]["id"]], "options": {"target_format": "png"}})
+        d_c = _wait_job(client, r_c.json()["id"])
+        assert d_c["status"] == "done", d_c
+
+        # --- Bug 9: Letters in page-range field produce friendly ToolError ---
+        with pytest.raises(ToolError) as exc_info:
+            parse_page_selection("abc", 5)
+        assert "Invalid page selection" in exc_info.value.message
+
+        # --- Bug 10 & 16: Transparent PNG in Stitch & Collage (white bg, NOT black) + Collage gap=0 ---
+        tr_png = tmp_path / "transparent.png"
+        t_im = Image.new("RGBA", (100, 100), (0, 0, 0, 0))
+        t_im.putpixel((50, 50), (200, 0, 0, 255))
+        t_im.save(tr_png, format="PNG")
+        with tr_png.open("rb") as ft1, tr_png.open("rb") as ft2:
+            up_tr = client.post("/api/upload", files=[("files", ("t1.png", ft1, "image/png")), ("files", ("t2.png", ft2, "image/png"))])
+        tr_sid = up_tr.json()["session_id"]
+        tr_fids = [x["id"] for x in up_tr.json()["files"]]
+
+        r_st = client.post("/api/run", json={"tool_id": "image_stitch", "session_id": tr_sid, "file_ids": tr_fids, "options": {"direction": "vertical", "format": "png", "bg_color": "#FFFFFF"}})
+        d_st = _wait_job(client, r_st.json()["id"])
+        assert d_st["status"] == "done", d_st
+        st_im = Image.open(io.BytesIO(client.get(d_st["download_url"]).content))
+        assert st_im.getpixel((5, 5)) == (255, 255, 255)
+
+        r_col = client.post("/api/run", json={"tool_id": "image_collage", "session_id": tr_sid, "file_ids": tr_fids, "options": {"columns": "2", "cell_size": 200, "gap": 0, "bg_color": "#FFFFFF"}})
+        d_col = _wait_job(client, r_col.json()["id"])
+        assert d_col["status"] == "done", d_col
+        col_im = Image.open(io.BytesIO(client.get(d_col["download_url"]).content))
+        assert col_im.size == (400, 200), f"Expected 400x200 with gap=0, got {col_im.size}"
+        assert col_im.getpixel((5, 5))[0] > 240
+
+        # --- Bug 11: Stitch > 65,500 px saved as JPG auto-scales cleanly without crashing ---
+        tall_img = tmp_path / "tall.png"
+        Image.new("RGB", (60, 20000), (100, 150, 200)).save(tall_img, format="PNG")
+        with tall_img.open("rb") as a1, tall_img.open("rb") as a2, tall_img.open("rb") as a3, tall_img.open("rb") as a4:
+            up_tall = client.post(
+                "/api/upload",
+                files=[
+                    ("files", ("t1.png", a1, "image/png")),
+                    ("files", ("t2.png", a2, "image/png")),
+                    ("files", ("t3.png", a3, "image/png")),
+                    ("files", ("t4.png", a4, "image/png")),
+                ],
+            )
+        r_huge = client.post(
+            "/api/run",
+            json={"tool_id": "image_stitch", "session_id": up_tall.json()["session_id"], "file_ids": [x["id"] for x in up_tall.json()["files"]], "options": {"direction": "vertical", "format": "jpg"}},
+        )
+        d_huge = _wait_job(client, r_huge.json()["id"])
+        assert d_huge["status"] == "done", d_huge
+        huge_im = Image.open(io.BytesIO(client.get(d_huge["download_url"]).content))
+        assert huge_im.height <= 65000
+
+        # --- Bug 12: Nested JSON -> XLSX & valid JSON in CSV ---
+        nested_json = tmp_path / "nested.json"
+        nested_json.write_text(json.dumps([{"id": 1, "meta": {"name": "A"}, "tags": ["x", "y"]}]), encoding="utf-8")
+        with nested_json.open("rb") as fj:
+            up_j = client.post("/api/upload", files=[("files", ("nested.json", fj, "application/json"))])
+        jsid, jfid = up_j.json()["session_id"], up_j.json()["files"][0]["id"]
+
+        r_jx = client.post("/api/run", json={"tool_id": "data_convert", "session_id": jsid, "file_ids": [jfid], "options": {"target_format": "xlsx"}})
+        d_jx = _wait_job(client, r_jx.json()["id"])
+        assert d_jx["status"] == "done", d_jx
+
+        r_jc = client.post("/api/run", json={"tool_id": "data_convert", "session_id": jsid, "file_ids": [jfid], "options": {"target_format": "csv"}})
+        d_jc = _wait_job(client, r_jc.json()["id"])
+        assert d_jc["status"] == "done", d_jc
+        csv_text = client.get(d_jc["download_url"]).text
+        assert '{"name": "A"}' in csv_text or '"{""name"": ""A""}"' in csv_text
+
+        # --- Bugs 13, 14, 15: Semicolon CSV, multiline quoted field, and formula injection ---
+        tricky_csv = tmp_path / "indo.csv"
+        tricky_csv.write_text('nama;catatan;rumus\nBudi;"baris1\nbaris2";=1+1\n', encoding="utf-8")
+        with tricky_csv.open("rb") as fcsv:
+            up_csv = client.post("/api/upload", files=[("files", ("indo.csv", fcsv, "text/csv"))])
+        csid, cfid = up_csv.json()["session_id"], up_csv.json()["files"][0]["id"]
+
+        r_cx = client.post("/api/run", json={"tool_id": "data_convert", "session_id": csid, "file_ids": [cfid], "options": {"target_format": "xlsx"}})
+        d_cx = _wait_job(client, r_cx.json()["id"])
+        assert d_cx["status"] == "done", d_cx
+        wb = openpyxl.load_workbook(io.BytesIO(client.get(d_cx["download_url"]).content))
+        ws = wb.active
+        assert ws["A1"].value == "nama" and ws["B1"].value == "catatan" and ws["C1"].value == "rumus"
+        assert ws["B2"].value == "baris1\nbaris2"
+        assert ws["C2"].data_type == "s" and ws["C2"].value == "'=1+1"
+
+        # --- Bug 17: Password-protected PDF in ID Safe Watermark & Stitch ---
+        enc_pdf = tmp_path / "enc.pdf"
+        with pikepdf.open(pdf3) as pp:
+            pp.save(enc_pdf, encryption=pikepdf.Encryption(user="pass123", owner="pass123", R=6))
+        with enc_pdf.open("rb") as fe:
+            up_e = client.post("/api/upload", files=[("files", ("enc.pdf", fe, "application/pdf"))])
+        esid, efid = up_e.json()["session_id"], up_e.json()["files"][0]["id"]
+
+        for tid in ("id_safe_watermark", "image_stitch"):
+            r_no_pw = client.post("/api/run", json={"tool_id": tid, "session_id": esid, "file_ids": [efid], "options": {}})
+            d_no_pw = _wait_job(client, r_no_pw.json()["id"])
+            assert d_no_pw["status"] == "error" and d_no_pw["error_code"] == "password_required", f"{tid}: {d_no_pw}"
+
+            r_with_pw = client.post("/api/run", json={"tool_id": tid, "session_id": esid, "file_ids": [efid], "options": {"password": "pass123"}})
+            d_with_pw = _wait_job(client, r_with_pw.json()["id"])
+            assert d_with_pw["status"] == "done", f"{tid} with password failed: {d_with_pw}"
+
+
+
 
