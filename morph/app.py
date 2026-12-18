@@ -25,9 +25,10 @@ from morph.capabilities import get_capabilities, has_python_module
 from morph.config import BASE_DIR, MAX_SESSION_AGE_SECONDS, UPLOADS_DIR, cleanup_temp_files, ensure_dirs, sanitize_filename
 from morph.inspector import inspect_file
 from morph.jobs import job_manager
+from morph.packs import PACKS_BY_ID, install_packs, list_packs_status
 from morph.recipes import delete_custom_recipe, load_recipes, run_recipe, save_custom_recipe
 from morph.registry import get_tool, list_tools
-from morph.tools.base import ToolError
+from morph.tools.base import ToolError, ToolResult
 from morph.watch_folder import watch_service
 
 TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
@@ -99,13 +100,48 @@ async def api_health():
 
 @app.get("/api/bootstrap")
 async def api_bootstrap():
-    """Return tools, recipes, watch folder status, and system capability report."""
+    """Return tools, recipes, packs, watch folder status, and system capability report."""
     return {
         "tools": list_tools(),
         "recipes": load_recipes(),
+        "packs": list_packs_status(),
         "watch": watch_service.status(),
         "capabilities": get_capabilities(),
     }
+
+
+@app.get("/api/packs")
+async def api_packs():
+    return {"packs": list_packs_status()}
+
+
+class InstallPacksPayload(BaseModel):
+    pack_ids: List[str]
+
+
+@app.post("/api/packs/install")
+async def api_install_packs(payload: InstallPacksPayload):
+    valid = [pid for pid in payload.pack_ids if pid in PACKS_BY_ID]
+    if not valid:
+        raise HTTPException(status_code=400, detail="Select at least one valid feature pack to install.")
+
+    def _run_install(_files, _opts, ctx):
+        succeeded, errors = install_packs(valid, ctx=ctx)
+        if errors and not succeeded:
+            raise ToolError("Pack installation failed.", " | ".join(errors))
+        msg = f"Installed pack(s): {', '.join(succeeded)}." if succeeded else "Finished install check."
+        if errors:
+            msg += f" Notes: {' | '.join(errors)}"
+        return ToolResult(output_paths=[], summary=msg, extra_data={"installed": succeeded, "errors": errors})
+
+    job = job_manager.start_job(
+        tool_id="pack_installer",
+        tool_name=f"Install {len(valid)} pack(s)",
+        input_paths=[],
+        options={},
+        runner=_run_install,
+    )
+    return job.to_public_dict()
 
 
 @app.post("/api/upload")

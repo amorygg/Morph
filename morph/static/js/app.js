@@ -7,6 +7,10 @@
   const state = {
     tools: [],
     recipes: [],
+    packs: [],
+    selectedPackIds: new Set(),
+    activePackJobId: null,
+    packEventSource: null,
     capabilities: { python: {}, binaries: {} },
     watch: { active: false, config: {}, recent_log: [] },
     sessionId: null,
@@ -70,6 +74,7 @@
     const data = await res.json();
     state.tools = data.tools || [];
     state.recipes = data.recipes || [];
+    state.packs = data.packs || [];
     state.capabilities = data.capabilities || { python: {}, binaries: {} };
     state.watch = data.watch || {};
 
@@ -1377,6 +1382,59 @@
   $("#catalog-search").addEventListener("input", renderCatalogView);
 
   function renderHealthView() {
+    const packsWrap = $("#health-packs");
+    if (packsWrap) {
+      const catOrder = ["Python Pack", "System CLI", "Optional Extra"];
+      const byCat = {};
+      (state.packs || []).forEach((p) => {
+        (byCat[p.category] = byCat[p.category] || []).push(p);
+      });
+
+      packsWrap.innerHTML = catOrder
+        .filter((cat) => byCat[cat]?.length)
+        .map((cat) => {
+          const rows = byCat[cat]
+            .map((p) => {
+              const checked = state.selectedPackIds.has(p.id) ? "checked" : "";
+              const disabled = p.installed ? "disabled" : "";
+              const badge = p.installed
+                ? `<span class="status-ok">Installed</span>`
+                : `<span class="row-badge tabular">${esc(p.size_hint)}</span>`;
+              return `<div class="pack-row">
+                <label class="pack-check-wrap">
+                  <input type="checkbox" data-pack-id="${esc(p.id)}" ${checked} ${disabled} />
+                  <div>
+                    <div class="list-row-title">${esc(p.name)} <code style="margin-left:4px;">${esc(p.id)}</code></div>
+                    <div class="list-row-sub">${esc(p.description)}</div>
+                  </div>
+                </label>
+                <div class="pack-meta">${badge}</div>
+              </div>`;
+            })
+            .join("");
+          return `<div class="group-heading">${esc(cat)}s</div>${rows}`;
+        })
+        .join("");
+
+      const syncPackBtn = () => {
+        const count = state.selectedPackIds.size;
+        const btn = $("#btn-install-packs");
+        if (btn) {
+          btn.disabled = count === 0;
+          btn.textContent = count ? `Install ${count} selected pack${count > 1 ? "s" : ""}` : "Install selected packs";
+        }
+      };
+
+      packsWrap.querySelectorAll("[data-pack-id]").forEach((cb) => {
+        cb.addEventListener("change", () => {
+          if (cb.checked) state.selectedPackIds.add(cb.dataset.packId);
+          else state.selectedPackIds.delete(cb.dataset.packId);
+          syncPackBtn();
+        });
+      });
+      syncPackBtn();
+    }
+
     const bins = Object.entries(state.capabilities.binaries || {});
     $("#health-binaries").innerHTML = bins
       .map(
@@ -1403,6 +1461,74 @@
       )
       .join("");
   }
+
+  $("#btn-copy-setup-cmd")?.addEventListener("click", async () => {
+    const ids = Array.from(state.selectedPackIds);
+    const cmd = ids.length ? `python setup.py --packs ${ids.join(",")}` : "python setup.py";
+    try {
+      await navigator.clipboard.writeText(cmd);
+      const btn = $("#btn-copy-setup-cmd");
+      const prev = btn.textContent;
+      btn.textContent = `Copied: ${cmd}`;
+      setTimeout(() => { btn.textContent = prev; }, 2200);
+    } catch (_e) {
+      window.prompt("Run this setup command in your Morph folder:", cmd);
+    }
+  });
+
+  $("#btn-install-packs")?.addEventListener("click", async () => {
+    const ids = Array.from(state.selectedPackIds);
+    if (!ids.length) return;
+    const statusBox = $("#pack-install-status");
+    statusBox.hidden = false;
+    $("#pack-status-title").textContent = `Installing ${ids.join(", ")}...`;
+    $("#pack-status-msg").textContent = "Starting installer...";
+    $("#pack-status-pct").textContent = "5%";
+    $("#pack-progress-fill").style.width = "5%";
+
+    const res = await fetch("/api/packs/install", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pack_ids: ids }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: "Could not start pack installer" }));
+      $("#pack-status-msg").textContent = err.detail;
+      return;
+    }
+    const job = await res.json();
+    state.activePackJobId = job.id;
+    if (state.packEventSource) state.packEventSource.close();
+    const es = new EventSource(`/api/jobs/${job.id}/events`);
+    state.packEventSource = es;
+    es.onmessage = async (ev) => {
+      const j = JSON.parse(ev.data);
+      $("#pack-status-msg").textContent = j.message || j.summary || j.error_message || "";
+      $("#pack-status-pct").textContent = `${j.progress || 0}%`;
+      $("#pack-progress-fill").style.width = `${j.progress || 0}%`;
+      if (j.status === "done") {
+        es.close();
+        $("#pack-status-title").textContent = "Installation complete";
+        $("#pack-status-msg").textContent = j.summary || "Tools refreshed.";
+        state.selectedPackIds.clear();
+        await bootstrap();
+      } else if (j.status === "error") {
+        es.close();
+        $("#pack-status-title").textContent = "Installation issue";
+        $("#pack-status-msg").textContent = `${j.error_message} ${j.error_fix || ""}`.trim();
+      } else if (j.status === "cancelled") {
+        es.close();
+        statusBox.hidden = true;
+      }
+    };
+  });
+
+  $("#btn-cancel-pack")?.addEventListener("click", async () => {
+    if (!state.activePackJobId) return;
+    await fetch(`/api/jobs/${state.activePackJobId}/cancel`, { method: "POST" });
+    if (state.packEventSource) state.packEventSource.close();
+    $("#pack-install-status").hidden = true;
+  });
 
   function formatBytes(bytes) {
     if (!bytes) return "0 B";

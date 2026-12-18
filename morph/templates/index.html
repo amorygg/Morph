@@ -412,16 +412,47 @@
         <div id="catalog-list" class="catalog-groups"></div>
       </section>
 
-      <!-- VIEW 5: SYSTEM TOOLS / CAPABILITIES -->
+      <!-- VIEW 5: SYSTEM TOOLS / FEATURE PACKS & CAPABILITIES -->
       <section class="view" id="view-health" hidden>
         <div class="page-head">
-          <h1>System tools</h1>
-          <p class="muted">Morph detects installed Python libraries and local CLI tools automatically. Tools with missing optional binaries show their install command below.</p>
+          <h1>System tools & feature packs</h1>
+          <p class="muted">Choose only the tool packs you actually use so you never download extra libraries. Newly installed packs activate right away.</p>
         </div>
 
-        <div class="split-section">
+        <div class="packs-box">
+          <div class="packs-toolbar">
+            <div>
+              <div class="section-title">Modular feature packs</div>
+              <div class="muted" style="font-size:12.5px; margin-top:2px;">Tick any uninstalled packs below, then install directly or copy the CLI command.</div>
+            </div>
+            <div class="status-actions">
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-copy-setup-cmd">Copy setup command</button>
+              <button type="button" class="btn btn-primary" id="btn-install-packs" disabled>Install selected packs</button>
+            </div>
+          </div>
+
+          <div id="pack-install-status" class="status-panel" hidden style="margin:12px 16px 0;">
+            <div class="status-row">
+              <div>
+                <div class="status-title" id="pack-status-title">Installing packs...</div>
+                <div class="status-sub" id="pack-status-msg">Starting...</div>
+              </div>
+              <div class="status-actions">
+                <span class="tabular pct-label" id="pack-status-pct">0%</span>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-cancel-pack">Cancel</button>
+              </div>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill" id="pack-progress-fill" style="width: 0%"></div>
+            </div>
+          </div>
+
+          <div id="health-packs" class="row-list" style="border:none; margin-top:0;"></div>
+        </div>
+
+        <div class="split-section section-spacer">
           <div>
-            <div class="section-title">External CLI binaries (optional)</div>
+            <div class="section-title">External CLI binaries</div>
             <div id="health-binaries" class="row-list"></div>
           </div>
           <div>

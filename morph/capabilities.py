@@ -27,18 +27,31 @@ WINDOWS_BINARY_HINTS: Dict[str, list[str]] = {
     "ffmpeg": [
         r"C:\ffmpeg\bin\ffmpeg.exe",
         r"C:\Program Files\ffmpeg\bin\ffmpeg.exe",
+        os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\WinGet\Links\ffmpeg.exe"),
+        os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\WinGet\Packages\Gyan.FFmpeg*\*\bin\ffmpeg.exe"),
     ],
     "ffprobe": [
         r"C:\ffmpeg\bin\ffprobe.exe",
         r"C:\Program Files\ffmpeg\bin\ffprobe.exe",
+        os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\WinGet\Links\ffprobe.exe"),
+        os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\WinGet\Packages\Gyan.FFmpeg*\*\bin\ffprobe.exe"),
     ],
     "pandoc": [
         r"C:\Program Files\Pandoc\pandoc.exe",
         os.path.expandvars(r"%LOCALAPPDATA%\Pandoc\pandoc.exe"),
+        os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\WinGet\Links\pandoc.exe"),
     ],
     "exiftool": [
         r"C:\Program Files\ExifTool\exiftool.exe",
         r"C:\exiftool\exiftool.exe",
+        os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\WinGet\Links\exiftool.exe"),
+        os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\WinGet\Packages\OliverBetz.ExifTool*\*\exiftool.exe"),
+    ],
+    "oxipng": [
+        os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\WinGet\Links\oxipng.exe"),
+    ],
+    "pngquant": [
+        os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\WinGet\Links\pngquant.exe"),
     ],
     "7z": [
         r"C:\Program Files\7-Zip\7z.exe",

@@ -67,6 +67,34 @@ def handle_video_convert(files: List[Path], opts: Dict[str, Any], ctx: JobContex
     return ToolResult(output_paths=[out], summary=f"Converted video to {fmt.upper()}.")
 
 
+def handle_mp4_to_mp3(files: List[Path], opts: Dict[str, Any], ctx: JobContext) -> ToolResult:
+    """Dedicated fast batch MP4 (and video) to MP3 converter with bitrate and optional trim."""
+    ffmpeg = _require_ffmpeg()
+    bitrate = str(opts.get("bitrate", "192k"))
+    start = str(opts.get("start", "")).strip()
+    end = str(opts.get("end", "")).strip()
+    outputs: List[Path] = []
+
+    for idx, src in enumerate(files):
+        dur = _probe_duration(src, ctx)
+        out = ctx.work_dir / f"{src.stem}.mp3"
+        cmd = [ffmpeg, "-y"]
+        if start:
+            cmd += ["-ss", start]
+        cmd += ["-i", str(src)]
+        if end:
+            cmd += ["-to", end]
+        cmd += ["-vn", "-c:a", "libmp3lame", "-b:a", bitrate, "-id3v2_version", "3", str(out)]
+        label = f"Converting {src.name} to MP3 ({idx + 1}/{len(files)})"
+        _run_ffmpeg_progress(cmd, dur, ctx, label)
+        outputs.append(out)
+
+    return ToolResult(
+        output_paths=outputs,
+        summary=f"Converted {len(outputs)} video file(s) to MP3 ({bitrate}).",
+    )
+
+
 def handle_video_to_audio(files: List[Path], opts: Dict[str, Any], ctx: JobContext) -> ToolResult:
     ffmpeg = _require_ffmpeg()
     src = files[0]
@@ -350,6 +378,34 @@ TOOLS: List[ToolSpec] = [
         ],
         required_binaries=("ffmpeg",),
         handler=handle_video_convert,
+    ),
+    ToolSpec(
+        id="mp4_to_mp3",
+        name="MP4 to MP3",
+        group="Convert",
+        description="Convert MP4 (or MOV/MKV/WebM) videos straight into MP3 audio, with batch support and optional trim.",
+        action_label="Convert to MP3",
+        accepted_exts=VIDEO_EXTS,
+        min_files=1,
+        max_files=0,
+        options=[
+            ToolOption(
+                "bitrate",
+                "Audio quality (bitrate)",
+                "select",
+                default="192k",
+                choices=[
+                    {"value": "128k", "label": "128 kbps (smaller file)"},
+                    {"value": "192k", "label": "192 kbps (recommended)"},
+                    {"value": "256k", "label": "256 kbps (high quality)"},
+                    {"value": "320k", "label": "320 kbps (maximum)"},
+                ],
+            ),
+            ToolOption("start", "Start time (optional)", "text", placeholder="HH:MM:SS"),
+            ToolOption("end", "End time (optional)", "text", placeholder="HH:MM:SS"),
+        ],
+        required_binaries=("ffmpeg",),
+        handler=handle_mp4_to_mp3,
     ),
     ToolSpec(
         id="video_to_audio",

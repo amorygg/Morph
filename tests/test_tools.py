@@ -570,5 +570,36 @@ def test_regression_all_17_reported_bugs(tmp_path: Path):
             assert d_with_pw["status"] == "done", f"{tid} with password failed: {d_with_pw}"
 
 
+def test_mp4_to_mp3_and_selective_packs():
+    import subprocess
+    import sys
+    from morph.registry import get_tool
+
+    # Dedicated MP4 to MP3 tool exists with bitrate + trim options
+    tool = get_tool("mp4_to_mp3")
+    assert tool is not None
+    assert tool.name == "MP4 to MP3"
+    assert ".mp4" in tool.accepted_exts
+    opt_names = {o.name for o in tool.options}
+    assert {"bitrate", "start", "end"}.issubset(opt_names)
+
+    # Selective packs API returns catalog and rejects unknown pack IDs
+    with TestClient(app) as client:
+        r = client.get("/api/packs")
+        assert r.status_code == 200
+        packs = r.json()["packs"]
+        pack_ids = {p["id"] for p in packs}
+        assert {"core", "pdf", "images", "office", "ffmpeg"}.issubset(pack_ids)
+
+        bad = client.post("/api/packs/install", json={"pack_ids": ["nonexistent_pack"]})
+        assert bad.status_code == 400
+
+    # setup.py --list works cleanly with zero side effects
+    proc = subprocess.run([sys.executable, "setup.py", "--list"], capture_output=True, text=True, timeout=15)
+    assert proc.returncode == 0
+    assert "ffmpeg" in proc.stdout and "MP4 to MP3" in proc.stdout
+
+
+
 
 

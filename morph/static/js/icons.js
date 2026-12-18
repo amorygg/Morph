@@ -74,6 +74,7 @@
     data_convert: '<rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="9" y1="4" x2="9" y2="20"/><path d="M14 14l2 2-2 2"/>',
 
     // Media
+    mp4_to_mp3: '<rect x="2" y="5" width="10" height="14" rx="2"/><polygon points="6 10 9 12 6 14 6 10"/><path d="M16 17V7l6-2v10"/><circle cx="14.5" cy="17" r="2"/><circle cx="20.5" cy="15" r="2"/>',
     video_convert: '<rect x="2" y="4" width="20" height="16" rx="2"/><line x1="7" y1="4" x2="7" y2="20"/><line x1="17" y1="4" x2="17" y2="20"/><polygon points="10.5 9.5 14.5 12 10.5 14.5 10.5 9.5"/>',
     video_to_audio: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
     video_to_gif: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M7 10h2v4H7z"/><path d="M12 10v4"/><path d="M15 10h3"/><path d="M15 12h2"/><path d="M15 10v4"/>',
